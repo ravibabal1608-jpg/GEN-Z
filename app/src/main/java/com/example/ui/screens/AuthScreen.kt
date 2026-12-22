@@ -84,6 +84,7 @@ fun AuthScreen(
     ) {
         // Ambient radial aurora glow background
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(VibeAccentPink.copy(alpha = 0.24f), Color.Transparent),

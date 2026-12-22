@@ -1,14 +1,18 @@
 package com.example.data
 
+import android.content.Context
 import android.util.Log
+import com.example.VibeApplication
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
@@ -42,10 +46,53 @@ data class CloudSnapshotState(
     val lastError: String? = null
 )
 
-class VibeFirestoreSync {
+class VibeFirestoreSync(context: Context? = null) {
 
-    private val auth = Firebase.auth
-    private val db = Firebase.firestore
+    private val appContext: Context? = context?.applicationContext ?: context
+
+    @Volatile
+    private var authInstance: FirebaseAuth? = null
+
+    @Volatile
+    private var dbInstance: FirebaseFirestore? = null
+
+    @Volatile
+    var initError: String? = null
+        private set
+
+    private fun ensureFirebaseReady(): Boolean {
+        if (authInstance != null && dbInstance != null) return true
+        val ctx = appContext
+        if (ctx != null && !VibeApplication.ensureFirebaseInitialized(ctx)) {
+            initError = VibeApplication.lastFirebaseInitError
+                ?: "Firebase could not be initialized. Check google-services.json."
+            return false
+        }
+        return try {
+            val a = authInstance ?: Firebase.auth
+            val d = dbInstance ?: Firebase.firestore
+            authInstance = a
+            dbInstance = d
+            initError = null
+            true
+        } catch (t: Throwable) {
+            initError = t.message ?: t.javaClass.simpleName
+            Log.e("VibeFirestoreSync", "Failed to acquire Firebase instances safely", t)
+            false
+        }
+    }
+
+    private val auth: FirebaseAuth
+        get() = authInstance ?: run {
+            ensureFirebaseReady()
+            authInstance ?: throw IllegalStateException(initError ?: "Firebase Auth is not initialized.")
+        }
+
+    private val db: FirebaseFirestore
+        get() = dbInstance ?: run {
+            ensureFirebaseReady()
+            dbInstance ?: throw IllegalStateException(initError ?: "Firebase Firestore is not initialized.")
+        }
 
     private val listeners = mutableListOf<ListenerRegistration>()
     private var syncedUid: String? = null
@@ -57,14 +104,18 @@ class VibeFirestoreSync {
     val currentUserEmail: StateFlow<String> = _currentUserEmail.asStateFlow()
 
     val currentFirebaseUser: FirebaseUser?
-        get() = auth.currentUser
+        get() = if (ensureFirebaseReady()) {
+            runCatching { auth.currentUser }.getOrNull()
+        } else {
+            null
+        }
 
     private fun handleFirestoreError(
         error: Throwable,
         operationType: OperationType,
         path: String
     ): String {
-        val u = auth.currentUser
+        val u = authInstance?.let { runCatching { it.currentUser }.getOrNull() }
         val safeMsg = error.message ?: "Unknown Firestore error"
         Log.e(
             "FirestoreError",
@@ -256,6 +307,9 @@ class VibeFirestoreSync {
         email: String,
         password: String
     ): Result<String> {
+        if (!ensureFirebaseReady()) {
+            return Result.failure(IllegalStateException(initError ?: "Firebase is not ready. Please restart the app."))
+        }
         val cleanName = fullName.trim()
         val cleanUsername = sanitizeUsername(username)
         val cleanEmail = email.trim().lowercase()
@@ -349,6 +403,9 @@ class VibeFirestoreSync {
     }
 
     suspend fun loginEmail(emailOrUsername: String, password: String): Result<String> {
+        if (!ensureFirebaseReady()) {
+            return Result.failure(IllegalStateException(initError ?: "Firebase is not ready. Please restart the app."))
+        }
         val clean = emailOrUsername.trim().lowercase()
         if (clean.isBlank() || password.isBlank()) {
             return Result.failure(IllegalArgumentException("Enter your email and password."))
@@ -383,6 +440,9 @@ class VibeFirestoreSync {
     }
 
     suspend fun sendPasswordReset(email: String): Result<Unit> {
+        if (!ensureFirebaseReady()) {
+            return Result.failure(IllegalStateException(initError ?: "Firebase is not ready. Please restart the app."))
+        }
         val clean = email.trim().lowercase()
         if (!clean.matches(emailRegex)) {
             return Result.failure(IllegalArgumentException("Enter a valid registered email address."))
@@ -398,12 +458,13 @@ class VibeFirestoreSync {
     }
 
     suspend fun logout() {
-        val uid = auth.currentUser?.uid
+        val activeAuth = authInstance
+        val uid = activeAuth?.let { runCatching { it.currentUser?.uid }.getOrNull() }
         if (uid != null) {
             runCatching { setUserOnline(uid, false) }
         }
         stopSync()
-        auth.signOut()
+        runCatching { activeAuth?.signOut() }
         _currentUserEmail.value = ""
     }
 
@@ -422,7 +483,11 @@ class VibeFirestoreSync {
     // ---------- Realtime Snapshot Sync ----------
 
     suspend fun startSyncForCurrentUser() {
-        val user = auth.currentUser ?: run {
+        if (!ensureFirebaseReady()) {
+            _cloudState.value = _cloudState.value.copy(lastError = initError)
+            return
+        }
+        val user = runCatching { auth.currentUser }.getOrNull() ?: run {
             stopSync()
             return
         }
@@ -788,6 +853,9 @@ class VibeFirestoreSync {
     // ---------- Mutations ----------
 
     suspend fun refreshUsersFromServer(): Result<Int> {
+        if (!ensureFirebaseReady()) {
+            return Result.failure(IllegalStateException(initError ?: "Firebase is not ready."))
+        }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in."))
         return try {
             val snap = db.collection("users").get(Source.SERVER).await()

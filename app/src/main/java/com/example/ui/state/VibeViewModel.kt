@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -158,7 +159,7 @@ class VibeViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
     private val prefs = VibePreferences(application)
-    private val cloudSync = VibeFirestoreSync()
+    private val cloudSync = VibeFirestoreSync(application)
 
     private val _isReady = MutableStateFlow(false)
     private val _isAuthLoading = MutableStateFlow(false)
@@ -176,12 +177,21 @@ class VibeViewModel @JvmOverloads constructor(
 
     init {
         viewModelScope.launch {
-            val fbUser = cloudSync.currentFirebaseUser
-            if (fbUser != null) {
-                _activeUid.value = fbUser.uid
-                cloudSync.startSyncForCurrentUser()
+            try {
+                val fbUser = cloudSync.currentFirebaseUser
+                if (fbUser != null) {
+                    _activeUid.value = fbUser.uid
+                    cloudSync.startSyncForCurrentUser()
+                } else if (cloudSync.initError != null) {
+                    _authError.value = cloudSync.initError
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _authError.value = t.message ?: "Startup initialization error. Please try again."
+            } finally {
+                _isReady.value = true
             }
-            _isReady.value = true
         }
     }
 

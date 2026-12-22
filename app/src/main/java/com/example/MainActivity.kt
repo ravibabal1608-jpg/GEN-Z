@@ -32,7 +32,7 @@ import com.example.ui.theme.VibeTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
         setContent {
             val viewModel: VibeViewModel = viewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
