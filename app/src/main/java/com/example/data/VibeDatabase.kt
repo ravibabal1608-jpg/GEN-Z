@@ -20,7 +20,7 @@ import androidx.room.RoomDatabase
         ReportEntity::class,
         PlatformSettingEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class VibeDatabase : RoomDatabase() {

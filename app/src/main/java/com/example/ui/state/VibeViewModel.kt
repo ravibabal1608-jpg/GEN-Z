@@ -29,6 +29,8 @@ data class ConversationPreview(
 
 data class VibeUiState(
     val isReady: Boolean = false,
+    val isAuthLoading: Boolean = false,
+    val cloudConnected: Boolean = false,
     val currentUser: UserEntity? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val activeTab: VibeTab = VibeTab.HOME,
@@ -52,7 +54,8 @@ data class VibeUiState(
     val authSuccess: String? = null,
     val snackbarMessage: String? = null,
     val selectedCreateMode: String = "POST", // POST, REEL, STORY
-    val isUploading: Boolean = false
+    val isUploading: Boolean = false,
+    val isRefreshingUsers: Boolean = false
 ) {
     val unreadNotificationsCount: Int
         get() = notifications.count { !it.isRead }
@@ -150,39 +153,16 @@ data class VibeUiState(
     }
 }
 
-private data class CoreBundle(
-    val userId: String?,
-    val themeMode: ThemeMode,
-    val users: List<UserEntity>,
-    val activePosts: List<PostEntity>,
-    val allPosts: List<PostEntity>
-)
-
-private data class SocialBundle(
-    val stories: List<StoryEntity>,
-    val storyViews: List<StoryViewEntity>,
-    val follows: List<FollowEntity>,
-    val likes: List<LikeEntity>,
-    val saves: List<SaveEntity>
-)
-
-private data class ActivityBundle(
-    val comments: List<CommentEntity>,
-    val messages: List<MessageEntity>,
-    val notifications: List<NotificationEntity>,
-    val reports: List<ReportEntity>,
-    val settings: List<PlatformSettingEntity>
-)
-
 class VibeViewModel @JvmOverloads constructor(
     application: Application
 ) : AndroidViewModel(application) {
 
-    private val db = VibeDatabase.getInstance(application)
     private val prefs = VibePreferences(application)
-    private val repo = VibeRepository(db.vibeDao(), prefs)
+    private val cloudSync = VibeFirestoreSync()
 
     private val _isReady = MutableStateFlow(false)
+    private val _isAuthLoading = MutableStateFlow(false)
+    private val _activeUid = MutableStateFlow<String?>(null)
     private val _activeTab = MutableStateFlow(VibeTab.HOME)
     private val _overlayStack = MutableStateFlow<List<VibeOverlay>>(emptyList())
     private val _authError = MutableStateFlow<String?>(null)
@@ -190,109 +170,153 @@ class VibeViewModel @JvmOverloads constructor(
     private val _snackbar = MutableStateFlow<String?>(null)
     private val _createMode = MutableStateFlow("POST")
     private val _isUploading = MutableStateFlow(false)
+    private val _isRefreshingUsers = MutableStateFlow(false)
+    private val _pendingFollows = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val followInFlight = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
-            repo.initialize()
+            val fbUser = cloudSync.currentFirebaseUser
+            if (fbUser != null) {
+                _activeUid.value = fbUser.uid
+                cloudSync.startSyncForCurrentUser()
+            }
             _isReady.value = true
         }
     }
 
-    private val coreFlow = combine(
-        repo.currentUserId,
-        repo.themeMode,
-        repo.allUsers,
-        repo.activePosts,
-        repo.allPosts
-    ) { userId, theme, users, active, all ->
-        CoreBundle(userId, theme, users, active, all)
+    override fun onCleared() {
+        super.onCleared()
+        cloudSync.stopSync()
     }
 
-    private val socialFlow = combine(
-        repo.observeActiveStories(),
-        repo.allStoryViews,
-        repo.allFollows,
-        repo.allLikes,
-        repo.allSaves
-    ) { stories, views, follows, likes, saves ->
-        SocialBundle(stories, views, follows, likes, saves)
-    }
-
-    private val notificationsFlow: Flow<List<NotificationEntity>> =
-        repo.currentUserId.flatMapLatest { uid ->
-            if (uid.isNullOrBlank()) flowOf(emptyList()) else repo.observeNotifications(uid)
-        }
-
-    private val activityFlow = combine(
-        repo.allComments,
-        repo.allMessages,
-        notificationsFlow,
-        repo.allReports,
-        repo.platformSettings
-    ) { comments, msgs, notifs, reports, settings ->
-        ActivityBundle(comments, msgs, notifs, reports, settings)
+    private val metaFlow = combine(
+        _isReady,
+        _isAuthLoading,
+        _activeUid,
+        prefs.themeMode,
+        _createMode
+    ) { ready, authLoading, uid, theme, createMode ->
+        MetaBundle(ready, authLoading, uid, theme, createMode)
     }
 
     private val navFlow = combine(
-        _isReady,
         _activeTab,
         _overlayStack,
-        _createMode,
         _isUploading
-    ) { ready, tab, stack, createMode, uploading ->
-        listOf(ready, tab, stack, createMode, uploading)
+    ) { tab, stack, uploading ->
+        Triple(tab, stack, uploading)
     }
 
-    private val messagesFlow = combine(
+    private val syncExtrasFlow = combine(
+        _isRefreshingUsers,
+        _pendingFollows
+    ) { refreshing, pending ->
+        Pair(refreshing, pending)
+    }
+
+    private val feedbackFlow = combine(
         _authError,
         _authSuccess,
-        _snackbar
-    ) { err, ok, snack ->
-        Triple(err, ok, snack)
+        _snackbar,
+        syncExtrasFlow
+    ) { err, ok, snack, extras ->
+        FeedbackBundle(err, ok, snack, extras.first, extras.second)
     }
 
+    private data class FeedbackBundle(
+        val authError: String?,
+        val authSuccess: String?,
+        val snackbar: String?,
+        val isRefreshingUsers: Boolean,
+        val pendingFollows: Map<String, Boolean>
+    )
+
     val uiState: StateFlow<VibeUiState> = combine(
-        coreFlow,
-        socialFlow,
-        activityFlow,
+        cloudSync.cloudState,
+        cloudSync.currentUserEmail,
+        metaFlow,
         navFlow,
-        messagesFlow
-    ) { core, social, activity, nav, msgs ->
-        @Suppress("UNCHECKED_CAST")
-        val stack = nav[2] as List<VibeOverlay>
-        val usersMap = core.users.associateBy { it.id }
-        val currentUser = core.userId?.let { usersMap[it] }
+        feedbackFlow
+    ) { cloud, email, meta, nav, fb ->
+        val usersMap = cloud.users.associateBy { it.id }
+        val activeUser = meta.uid?.let { uid ->
+            usersMap[uid] ?: UserEntity(
+                id = uid,
+                username = email.substringBefore("@").ifBlank { "vibeuser" },
+                fullName = email.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "VIBE User" },
+                email = email,
+                passwordHash = "",
+                passwordSalt = "",
+                bio = "Syncing profile...",
+                avatarUri = "res:img_post_studio",
+                isAdmin = cloud.isAdmin,
+                isOnline = true
+            )
+        }
+        val activePosts = cloud.posts.filter { !it.isRemoved }
+        val mergedUsersMap = if (activeUser != null && activeUser.id !in usersMap) {
+            usersMap + (activeUser.id to activeUser)
+        } else usersMap
+        val mergedUsers = if (activeUser != null && activeUser.id !in usersMap) {
+            cloud.users + activeUser
+        } else cloud.users
+
+        val effectiveFollows = if (meta.uid == null || fb.pendingFollows.isEmpty()) {
+            cloud.follows
+        } else {
+            val uid = meta.uid
+            val filtered = cloud.follows.filterNot { f ->
+                f.followerId == uid && fb.pendingFollows.containsKey(f.followingId)
+            }
+            val added = fb.pendingFollows.entries
+                .filter { it.value }
+                .map { FollowEntity(followerId = uid, followingId = it.key) }
+            filtered + added
+        }
+
         VibeUiState(
-            isReady = nav[0] as Boolean,
-            currentUser = currentUser,
-            themeMode = core.themeMode,
-            activeTab = nav[1] as VibeTab,
-            overlay = stack.lastOrNull() ?: VibeOverlay.None,
-            overlayStack = stack,
-            users = core.users,
-            usersById = usersMap,
-            activePosts = core.activePosts,
-            allPostsAdmin = core.allPosts,
-            stories = social.stories,
-            storyViews = social.storyViews,
-            follows = social.follows,
-            likes = social.likes,
-            saves = social.saves,
-            comments = activity.comments,
-            messages = activity.messages,
-            notifications = activity.notifications,
-            reports = activity.reports,
-            settings = activity.settings.associate { it.key to it.value },
-            authError = msgs.first,
-            authSuccess = msgs.second,
-            snackbarMessage = msgs.third,
-            selectedCreateMode = nav[3] as String,
-            isUploading = nav[4] as Boolean
+            isReady = meta.ready,
+            isAuthLoading = meta.authLoading,
+            cloudConnected = cloud.isSynced,
+            currentUser = activeUser,
+            themeMode = meta.theme,
+            activeTab = nav.first,
+            overlay = nav.second.lastOrNull() ?: VibeOverlay.None,
+            overlayStack = nav.second,
+            users = mergedUsers,
+            usersById = mergedUsersMap,
+            activePosts = activePosts,
+            allPostsAdmin = cloud.posts,
+            stories = cloud.stories,
+            storyViews = cloud.storyViews,
+            follows = effectiveFollows,
+            likes = cloud.likes,
+            saves = cloud.saves,
+            comments = cloud.comments,
+            messages = cloud.messages,
+            notifications = cloud.notifications,
+            reports = cloud.reports,
+            settings = cloud.settings.associate { it.key to it.value },
+            authError = fb.authError,
+            authSuccess = fb.authSuccess,
+            snackbarMessage = fb.snackbar ?: cloud.lastError?.takeIf { meta.uid != null },
+            selectedCreateMode = meta.createMode,
+            isUploading = nav.third,
+            isRefreshingUsers = fb.isRefreshingUsers
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = VibeUiState()
+    )
+
+    private data class MetaBundle(
+        val ready: Boolean,
+        val authLoading: Boolean,
+        val uid: String?,
+        val theme: ThemeMode,
+        val createMode: String
     )
 
     // Navigation
@@ -330,49 +354,56 @@ class VibeViewModel @JvmOverloads constructor(
                 ThemeMode.DARK -> ThemeMode.LIGHT
                 ThemeMode.LIGHT -> ThemeMode.SYSTEM
             }
-            repo.setThemeMode(next)
+            prefs.setThemeMode(next)
             _snackbar.value = "Theme: ${next.name.lowercase().replaceFirstChar { it.uppercase() }}"
         }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { repo.setThemeMode(mode) }
+        viewModelScope.launch { prefs.setThemeMode(mode) }
     }
 
-    // Auth
+    // Auth (Firebase Email/Password)
     fun signUp(fullName: String, username: String, email: String, password: String) {
         clearAuthFeedback()
         viewModelScope.launch {
-            repo.signUp(fullName, username, email, password)
+            _isAuthLoading.value = true
+            cloudSync.signUpEmail(fullName, username, email, password)
                 .onFailure { _authError.value = it.message }
-                .onSuccess { _activeTab.value = VibeTab.HOME }
+                .onSuccess { uid ->
+                    _activeUid.value = uid
+                    _activeTab.value = VibeTab.HOME
+                    cloudSync.startSyncForCurrentUser()
+                }
+            _isAuthLoading.value = false
         }
     }
 
     fun login(identifier: String, password: String) {
         clearAuthFeedback()
         viewModelScope.launch {
-            repo.login(identifier, password)
+            _isAuthLoading.value = true
+            cloudSync.loginEmail(identifier, password)
                 .onFailure { _authError.value = it.message }
-                .onSuccess { _activeTab.value = VibeTab.HOME }
+                .onSuccess { uid ->
+                    _activeUid.value = uid
+                    _activeTab.value = VibeTab.HOME
+                    cloudSync.startSyncForCurrentUser()
+                }
+            _isAuthLoading.value = false
         }
     }
 
-    fun quickSwitchLocalUser(userId: String) {
+    fun resetPassword(email: String) {
         clearAuthFeedback()
         viewModelScope.launch {
-            repo.switchToLocalUser(userId)
+            _isAuthLoading.value = true
+            cloudSync.sendPasswordReset(email)
                 .onFailure { _authError.value = it.message }
-                .onSuccess { _activeTab.value = VibeTab.HOME }
-        }
-    }
-
-    fun resetPassword(email: String, newPassword: String) {
-        clearAuthFeedback()
-        viewModelScope.launch {
-            repo.resetPassword(email, newPassword)
-                .onFailure { _authError.value = it.message }
-                .onSuccess { _authSuccess.value = "Password updated. You can sign in now." }
+                .onSuccess {
+                    _authSuccess.value = "Password reset link sent to your email."
+                }
+            _isAuthLoading.value = false
         }
     }
 
@@ -380,7 +411,18 @@ class VibeViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _overlayStack.value = emptyList()
             _activeTab.value = VibeTab.HOME
-            repo.logout()
+            _activeUid.value = null
+            cloudSync.logout()
+        }
+    }
+
+    fun refreshUsers() {
+        if (_isRefreshingUsers.value) return
+        viewModelScope.launch {
+            _isRefreshingUsers.value = true
+            cloudSync.refreshUsersFromServer()
+                .onFailure { _snackbar.value = it.message ?: "Could not refresh creators" }
+            _isRefreshingUsers.value = false
         }
     }
 
@@ -396,12 +438,17 @@ class VibeViewModel @JvmOverloads constructor(
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
             val finalAvatar = if (pickedAvatarUri != null) {
-                MediaHelper.compressAndSaveImage(getApplication(), pickedAvatarUri) ?: avatarUri
+                val compressed = MediaHelper.compressImageToDataUri(getApplication(), pickedAvatarUri, maxDim = 420)
+                if (compressed == null) {
+                    _snackbar.value = "Could not process selected photo. Please try a different image."
+                    return@launch
+                }
+                compressed
             } else {
                 avatarUri
             }
-            repo.updateProfile(uid, fullName, username, bio, finalAvatar, isPrivate)
-                .onSuccess { _snackbar.value = "Profile updated" }
+            cloudSync.updateProfile(uid, fullName, username, bio, finalAvatar, isPrivate)
+                .onSuccess { _snackbar.value = "Profile synced to cloud" }
                 .onFailure { _snackbar.value = it.message ?: "Could not update profile" }
         }
     }
@@ -409,9 +456,24 @@ class VibeViewModel @JvmOverloads constructor(
     // Social interactions
     fun toggleFollow(targetUserId: String) {
         val uid = uiState.value.currentUser?.id ?: return
+        if (targetUserId.isBlank() || targetUserId == uid) return
+        if (!followInFlight.add(targetUserId)) return
         val currently = uiState.value.isFollowing(targetUserId)
+        val desired = !currently
+        _pendingFollows.update { it + (targetUserId to desired) }
         viewModelScope.launch {
-            repo.toggleFollow(uid, targetUserId, currently)
+            try {
+                val result = cloudSync.toggleFollow(uid, targetUserId, currently)
+                result.onFailure { err ->
+                    _pendingFollows.update { it - targetUserId }
+                    _snackbar.value = err.message ?: "Could not update follow status"
+                }.onSuccess {
+                    // Snapshot listener will reflect the new follow doc cleanly
+                    _pendingFollows.update { it - targetUserId }
+                }
+            } finally {
+                followInFlight.remove(targetUserId)
+            }
         }
     }
 
@@ -419,7 +481,7 @@ class VibeViewModel @JvmOverloads constructor(
         val uid = uiState.value.currentUser?.id ?: return
         val currently = uiState.value.isLiked(post.id)
         viewModelScope.launch {
-            repo.toggleLike(post.id, post.authorId, uid, currently)
+            cloudSync.toggleLike(post.id, post.authorId, uid, currently)
         }
     }
 
@@ -427,7 +489,7 @@ class VibeViewModel @JvmOverloads constructor(
         val uid = uiState.value.currentUser?.id ?: return
         if (uiState.value.isLiked(post.id)) return
         viewModelScope.launch {
-            repo.toggleLike(post.id, post.authorId, uid, false)
+            cloudSync.toggleLike(post.id, post.authorId, uid, false)
         }
     }
 
@@ -435,7 +497,7 @@ class VibeViewModel @JvmOverloads constructor(
         val uid = uiState.value.currentUser?.id ?: return
         val currently = uiState.value.isSaved(postId)
         viewModelScope.launch {
-            repo.toggleSave(postId, uid, currently)
+            cloudSync.toggleSave(postId, uid, currently)
             _snackbar.value = if (currently) "Removed from saved" else "Saved to collection"
         }
     }
@@ -443,14 +505,14 @@ class VibeViewModel @JvmOverloads constructor(
     fun addComment(post: PostEntity, text: String) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.addComment(post.id, post.authorId, uid, text)
+            cloudSync.addComment(post.id, post.authorId, uid, text)
         }
     }
 
     fun sharePostToUser(post: PostEntity, peerUserId: String) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.sendMessage(
+            cloudSync.sendMessage(
                 senderId = uid,
                 receiverId = peerUserId,
                 messageType = if (post.mediaType == "REEL") "VIDEO" else "IMAGE",
@@ -461,7 +523,7 @@ class VibeViewModel @JvmOverloads constructor(
         }
     }
 
-    // Create content
+    // Create content (with legal music track selection + cross-device compressed photos)
     fun publishMedia(
         mode: String, // POST, REEL, STORY
         pickedUri: Uri?,
@@ -469,6 +531,7 @@ class VibeViewModel @JvmOverloads constructor(
         fallbackResUri: String,
         caption: String,
         musicTitle: String,
+        selectedMusic: MusicTrack?,
         hashtags: String,
         location: String,
         isPrivateStory: Boolean,
@@ -486,63 +549,81 @@ class VibeViewModel @JvmOverloads constructor(
                 pickedUri != null && isPickedVideo ->
                     MediaHelper.copyVideoToInternal(getApplication(), pickedUri) ?: fallbackResUri
                 pickedUri != null ->
-                    MediaHelper.compressAndSaveImage(getApplication(), pickedUri) ?: fallbackResUri
+                    MediaHelper.compressImageToDataUri(getApplication(), pickedUri) ?: fallbackResUri
                 else -> fallbackResUri
             }
-            when (mode) {
+            val result = when (mode) {
                 "STORY" -> {
-                    repo.createStory(
+                    cloudSync.createStory(
                         authorId = uid,
                         mediaUri = savedUri,
                         mediaType = if (isPickedVideo) "VIDEO" else "PHOTO",
                         caption = caption,
+                        music = selectedMusic,
                         isPrivateOnly = isPrivateStory
                     )
-                    _snackbar.value = "Story published (visible for 24h)"
-                    _activeTab.value = VibeTab.HOME
                 }
                 "REEL" -> {
-                    repo.createPost(
+                    cloudSync.createPost(
                         authorId = uid,
                         mediaType = "REEL",
                         mediaUri = savedUri,
                         caption = caption,
-                        musicTitle = musicTitle.ifBlank { "Original Audio" },
+                        music = selectedMusic,
+                        manualMusicTitle = musicTitle.ifBlank { "Original Audio" },
                         hashtags = hashtags,
                         location = location
                     )
-                    _snackbar.value = "Reel shared"
-                    _activeTab.value = VibeTab.REELS
                 }
                 else -> {
-                    repo.createPost(
+                    cloudSync.createPost(
                         authorId = uid,
                         mediaType = if (isPickedVideo) "VIDEO" else "PHOTO",
                         mediaUri = savedUri,
                         caption = caption,
-                        musicTitle = musicTitle,
+                        music = selectedMusic,
+                        manualMusicTitle = musicTitle,
                         hashtags = hashtags,
                         location = location
                     )
-                    _snackbar.value = "Post shared to feed"
-                    _activeTab.value = VibeTab.HOME
                 }
             }
             _isUploading.value = false
-            onDone()
+            result.onSuccess {
+                val videoNote = if (isPickedVideo && pickedUri != null) {
+                    " (note: video plays on this device; enable Firebase Storage for cross-device video hosting)"
+                } else ""
+                when (mode) {
+                    "STORY" -> {
+                        _snackbar.value = "Story published (24h)$videoNote"
+                        _activeTab.value = VibeTab.HOME
+                    }
+                    "REEL" -> {
+                        _snackbar.value = "Reel shared$videoNote"
+                        _activeTab.value = VibeTab.REELS
+                    }
+                    else -> {
+                        _snackbar.value = "Post shared to feed$videoNote"
+                        _activeTab.value = VibeTab.HOME
+                    }
+                }
+                onDone()
+            }.onFailure { err ->
+                _snackbar.value = err.message ?: "Failed to publish"
+            }
         }
     }
 
     // Stories
     fun markStoryViewed(storyId: String) {
         val uid = uiState.value.currentUser?.id ?: return
-        viewModelScope.launch { repo.markStoryViewed(storyId, uid) }
+        viewModelScope.launch { cloudSync.markStoryViewed(storyId, uid) }
     }
 
     fun replyToStory(story: StoryEntity, text: String) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.replyToStory(story, uid, text)
+            cloudSync.replyToStory(story, uid, text)
             _snackbar.value = "Reply sent"
         }
     }
@@ -551,18 +632,18 @@ class VibeViewModel @JvmOverloads constructor(
     fun openChat(peerUserId: String) {
         pushOverlay(VibeOverlay.Chat(peerUserId))
         val uid = uiState.value.currentUser?.id ?: return
-        viewModelScope.launch { repo.markConversationSeen(uid, peerUserId) }
+        viewModelScope.launch { cloudSync.markConversationSeen(uid, peerUserId) }
     }
 
     fun markChatSeen(peerUserId: String) {
         val uid = uiState.value.currentUser?.id ?: return
-        viewModelScope.launch { repo.markConversationSeen(uid, peerUserId) }
+        viewModelScope.launch { cloudSync.markConversationSeen(uid, peerUserId) }
     }
 
     fun sendTextMessage(peerUserId: String, text: String) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.sendMessage(uid, peerUserId, "TEXT", text)
+            cloudSync.sendMessage(uid, peerUserId, "TEXT", text)
         }
     }
 
@@ -572,22 +653,26 @@ class VibeViewModel @JvmOverloads constructor(
             val saved = if (isVideo) {
                 MediaHelper.copyVideoToInternal(getApplication(), uri)
             } else {
-                MediaHelper.compressAndSaveImage(getApplication(), uri)
+                MediaHelper.compressImageToDataUri(getApplication(), uri)
             } ?: return@launch
-            repo.sendMessage(
+            cloudSync.sendMessage(
                 senderId = uid,
                 receiverId = peerUserId,
                 messageType = if (isVideo) "VIDEO" else "IMAGE",
                 content = if (isVideo) "Video message" else "Photo",
                 mediaUri = saved
-            )
+            ).onSuccess {
+                if (isVideo) {
+                    _snackbar.value = "Video saved locally (Firebase Storage needed for cross-device video)."
+                }
+            }
         }
     }
 
     fun sendVoiceMessage(peerUserId: String, fileUri: String, durationSec: Int) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.sendMessage(
+            cloudSync.sendMessage(
                 senderId = uid,
                 receiverId = peerUserId,
                 messageType = "VOICE",
@@ -595,61 +680,62 @@ class VibeViewModel @JvmOverloads constructor(
                 mediaUri = fileUri,
                 durationSec = durationSec
             )
+            _snackbar.value = "Voice note sent (audio file plays on sender device until Firebase Storage is enabled)."
         }
     }
 
     fun reactToMessage(messageId: String, emoji: String) {
-        viewModelScope.launch { repo.reactToMessage(messageId, emoji) }
+        viewModelScope.launch { cloudSync.reactToMessage(messageId, emoji) }
     }
 
     fun deleteMessage(messageId: String) {
-        viewModelScope.launch { repo.deleteMessage(messageId) }
+        viewModelScope.launch { cloudSync.deleteMessage(messageId) }
     }
 
     // Notifications
     fun markAllNotificationsRead() {
         val uid = uiState.value.currentUser?.id ?: return
-        viewModelScope.launch { repo.markAllNotificationsRead(uid) }
+        viewModelScope.launch { cloudSync.markAllNotificationsRead(uid) }
     }
 
     // Reports & Admin
     fun reportTarget(targetType: String, targetId: String, reason: String) {
         val uid = uiState.value.currentUser?.id ?: return
         viewModelScope.launch {
-            repo.submitReport(uid, targetType, targetId, reason)
+            cloudSync.submitReport(uid, targetType, targetId, reason)
             _snackbar.value = "Report submitted for moderation"
         }
     }
 
     fun adminToggleSuspend(userId: String, currentSuspended: Boolean) {
         viewModelScope.launch {
-            repo.setUserSuspended(userId, !currentSuspended)
+            cloudSync.setUserSuspended(userId, !currentSuspended)
             _snackbar.value = if (!currentSuspended) "Account suspended" else "Account restored"
         }
     }
 
     fun adminToggleVerify(userId: String, currentVerified: Boolean) {
         viewModelScope.launch {
-            repo.setUserVerified(userId, !currentVerified)
+            cloudSync.setUserVerified(userId, !currentVerified)
         }
     }
 
     fun adminRemovePost(postId: String, remove: Boolean) {
         viewModelScope.launch {
-            repo.setPostRemoved(postId, remove)
+            cloudSync.setPostRemoved(postId, remove)
             _snackbar.value = if (remove) "Content removed" else "Content restored"
         }
     }
 
     fun adminResolveReport(reportId: String, status: String) {
         viewModelScope.launch {
-            repo.updateReportStatus(reportId, status)
+            cloudSync.updateReportStatus(reportId, status)
         }
     }
 
     fun adminUpdateSetting(key: String, value: String) {
         viewModelScope.launch {
-            repo.updatePlatformSetting(key, value)
+            cloudSync.updatePlatformSetting(key, value)
         }
     }
 }

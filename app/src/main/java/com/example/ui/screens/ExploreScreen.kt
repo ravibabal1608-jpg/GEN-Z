@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,15 +43,20 @@ fun ExploreScreen(
     var selectedTag by remember { mutableStateOf("All") }
 
     val tags = listOf("All", "Reels", "#city", "#coffee", "#design", "#coast", "#travel")
-    val q = query.trim().lowercase()
+    val q = query.trim().lowercase().removePrefix("@").trim()
 
     val matchingUsers = remember(state.users, q, state.currentUser) {
-        val others = state.users.filter { it.id != state.currentUser?.id && !it.isSuspended }
-        if (q.isBlank()) others
-        else others.filter {
-            it.username.lowercase().contains(q) ||
-                it.fullName.lowercase().contains(q) ||
-                it.bio.lowercase().contains(q)
+        val activeUsers = state.users.filter { !it.isSuspended }
+        if (q.isBlank()) {
+            activeUsers.filter { it.id != state.currentUser?.id }
+        } else {
+            activeUsers.filter {
+                it.id != state.currentUser?.id && (
+                    it.username.lowercase().contains(q) ||
+                        it.fullName.lowercase().contains(q) ||
+                        it.bio.lowercase().contains(q)
+                    )
+            }
         }
     }
 
@@ -139,14 +145,37 @@ fun ExploreScreen(
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item {
-                Text(
-                    text = if (q.isBlank()) "Suggested creators" else "Creators (${matchingUsers.size})",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (q.isBlank()) "Suggested creators" else "Creators (${matchingUsers.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.isRefreshingUsers) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 14.dp).size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        IconButton(
+                            onClick = { viewModel.refreshUsers() },
+                            modifier = Modifier.testTag("explore_refresh_users_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh creators",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 if (matchingUsers.isEmpty()) {
                     Text(
-                        text = "No matching creators found.",
+                        text = if (!state.cloudConnected) "Syncing creators from cloud..." else "No matching creators found.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -190,6 +219,7 @@ fun ExploreScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
                                         .height(34.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .then(
@@ -198,7 +228,8 @@ fun ExploreScreen(
                                                 .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                                             else Modifier.background(VibePrimaryGradient)
                                         )
-                                        .clickable { viewModel.toggleFollow(user.id) },
+                                        .clickable { viewModel.toggleFollow(user.id) }
+                                        .testTag("explore_follow_${user.username}"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(

@@ -33,6 +33,9 @@ data class PostEntity(
     val mediaUri: String,
     val caption: String = "",
     val musicTitle: String = "",
+    val musicArtist: String = "",
+    val musicPreviewUrl: String = "",
+    val musicArtworkUrl: String = "",
     val hashtags: String = "",
     val location: String = "",
     val taggedUsernames: String = "",
@@ -47,6 +50,10 @@ data class StoryEntity(
     val mediaUri: String,
     val mediaType: String = "PHOTO", // PHOTO, VIDEO
     val caption: String = "",
+    val musicTitle: String = "",
+    val musicArtist: String = "",
+    val musicPreviewUrl: String = "",
+    val musicArtworkUrl: String = "",
     val isPrivateOnly: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val expiresAt: Long = System.currentTimeMillis() + 24L * 60L * 60L * 1000L

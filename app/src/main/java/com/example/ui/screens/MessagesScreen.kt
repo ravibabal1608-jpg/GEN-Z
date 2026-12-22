@@ -53,7 +53,7 @@ fun MessagesScreen(
     var searchQuery by remember { mutableStateOf("") }
     val allConversations = state.conversations()
     val filtered = remember(allConversations, searchQuery) {
-        val q = searchQuery.trim().lowercase()
+        val q = searchQuery.trim().lowercase().removePrefix("@").trim()
         if (q.isBlank()) allConversations
         else allConversations.filter {
             it.peer.username.lowercase().contains(q) ||

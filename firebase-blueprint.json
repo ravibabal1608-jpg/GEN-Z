@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public discoverable profile for each authenticated VIBE user (no PII such as email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth unique user ID" },
+        "username": { "type": "string", "description": "Lowercase unique handle" },
+        "fullName": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarUri": { "type": "string" },
+        "isVerified": { "type": "boolean" },
+        "isPrivate": { "type": "boolean" },
+        "isSuspended": { "type": "boolean" },
+        "isOnline": { "type": "boolean" },
+        "searchKeywords": { "type": "array", "description": "Lowercase searchable tokens" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "username", "fullName", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII document accessible only by the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Feed photo, video, or vertical Reel with optional legal music preview metadata.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO", "REEL"] },
+        "mediaUri": { "type": "string" },
+        "caption": { "type": "string" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "musicPreviewUrl": { "type": "string" },
+        "musicArtworkUrl": { "type": "string" },
+        "hashtags": { "type": "string" },
+        "location": { "type": "string" },
+        "taggedUsernames": { "type": "string" },
+        "isRemoved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "mediaType", "mediaUri", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour disappearing Story with optional private audience and music preview metadata.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["PHOTO", "VIDEO"] },
+        "mediaUri": { "type": "string" },
+        "caption": { "type": "string" },
+        "musicTitle": { "type": "string" },
+        "musicArtist": { "type": "string" },
+        "musicPreviewUrl": { "type": "string" },
+        "musicArtworkUrl": { "type": "string" },
+        "isPrivateOnly": { "type": "boolean" },
+        "allowedViewerIds": { "type": "array", "description": "Up to 50 authorized viewer UIDs for Close Friends stories (empty for public)" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAtMs": { "type": "integer" }
+      },
+      "required": ["authorId", "mediaType", "mediaUri", "isPrivateOnly", "allowedViewerIds", "createdAt", "expiresAtMs"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Directional follow edge keyed by followerId_followingId.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string" },
+        "followingId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "followingId", "createdAt"]
+    },
+    "Like": {
+      "title": "Like",
+      "description": "Post like edge keyed by postId_userId.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "Save": {
+      "title": "Save",
+      "description": "Private bookmarked post keyed by postId_userId.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Public comment attached to a post or reel.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "text", "createdAt"]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "View receipt for a Story keyed by storyId_viewerId.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "storyAuthorId": { "type": "string" },
+        "viewerId": { "type": "string" },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "storyAuthorId", "viewerId", "viewedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "1:1 direct message strictly scoped to participantIds.",
+      "type": "object",
+      "properties": {
+        "conversationKey": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "senderId": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO", "VOICE", "STORY_REPLY"] },
+        "content": { "type": "string" },
+        "mediaUri": { "type": "string" },
+        "durationSec": { "type": "integer" },
+        "reactionEmoji": { "type": "string" },
+        "isSeen": { "type": "boolean" },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationKey", "participantIds", "senderId", "receiverId", "messageType", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Activity alert delivered to recipientId.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "type": { "type": "string", "enum": ["FOLLOW", "LIKE", "COMMENT", "MENTION", "STORY_REPLY", "MESSAGE"] },
+        "targetId": { "type": "string" },
+        "previewText": { "type": "string" },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "actorId", "type", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Moderation report submitted by users and managed by admins.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["POST", "USER"] },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Global platform configuration readable by signed-in users and writable only by admins.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "value": { "type": "string" }
+      },
+      "required": ["key", "value"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public discoverable profiles for user search"
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Private owner-only PII document holding user email"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "All feed posts, videos, and vertical reels"
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour Stories with optional music preview metadata"
+    },
+    "/storyViews/{viewId}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story view receipts"
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follow graph edges"
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/Like" },
+      "description": "Post and reel likes"
+    },
+    "/saves/{saveId}": {
+      "schema": { "$ref": "#/entities/Save" },
+      "description": "User-private bookmarked posts"
+    },
+    "/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Comments on posts and reels"
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "1:1 real-time direct messages strictly scoped to participantIds"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Recipient-scoped notifications"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Content and user moderation reports"
+    },
+    "/platformSettings/{settingKey}": {
+      "schema": { "$ref": "#/entities/PlatformSetting" },
+      "description": "Platform configuration flags"
+    }
+  }
+}

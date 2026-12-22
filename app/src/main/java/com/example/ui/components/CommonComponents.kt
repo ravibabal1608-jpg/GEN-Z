@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.widget.VideoView
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -37,6 +39,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -86,6 +89,30 @@ fun VibeMediaView(
         ).value
     } else 1f
 
+    val isDataUri = mediaUri.startsWith("data:image/")
+    val isMissingLocalFile = remember(mediaUri) {
+        if (mediaUri.startsWith("file://")) {
+            runCatching {
+                val path = Uri.parse(mediaUri).path
+                path.isNullOrBlank() || !java.io.File(path).exists()
+            }.getOrDefault(true)
+        } else false
+    }
+    var asyncLoadFailed by remember(mediaUri) { mutableStateOf(false) }
+
+    val decodedBitmap = remember(mediaUri) {
+        if (isDataUri) {
+            runCatching {
+                val base64Part = mediaUri.substringAfter("base64,", "")
+                if (base64Part.isBlank()) null
+                else {
+                    val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }
+            }.getOrNull()
+        } else null
+    }
+
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
         if (bundled != null) {
             Image(
@@ -94,11 +121,24 @@ fun VibeMediaView(
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize().scale(motionScale)
             )
-        } else if (mediaUri.isNotBlank()) {
-            AsyncImage(
-                model = Uri.parse(mediaUri),
+        } else if (decodedBitmap != null) {
+            Image(
+                bitmap = decodedBitmap,
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                modifier = Modifier.fillMaxSize().scale(motionScale)
+            )
+        } else if (mediaUri.isNotBlank() && !isDataUri && !isMissingLocalFile && !asyncLoadFailed) {
+            val model: Any = if (mediaUri.startsWith("http://") || mediaUri.startsWith("https://")) {
+                mediaUri
+            } else {
+                Uri.parse(mediaUri)
+            }
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                onError = { asyncLoadFailed = true },
                 modifier = Modifier.fillMaxSize().scale(motionScale)
             )
         } else {

@@ -25,12 +25,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.MusicTrack
+import com.example.ui.components.MusicPickerSheet
 import com.example.ui.components.RealVideoPlayer
 import com.example.ui.components.VibeGradientButton
 import com.example.ui.components.VibeMediaView
 import com.example.ui.components.VibeModernTextField
 import com.example.ui.state.VibeUiState
 import com.example.ui.state.VibeViewModel
+import com.example.ui.theme.VibeAccentPink
 import com.example.ui.theme.VibeOnlineGreen
 
 @Composable
@@ -48,6 +51,8 @@ fun CreateScreen(
     var hashtags by remember { mutableStateOf("") }
     var location by remember { mutableStateOf("") }
     var musicTitle by remember { mutableStateOf("") }
+    var selectedMusic by remember { mutableStateOf<MusicTrack?>(null) }
+    var showMusicPicker by remember { mutableStateOf(false) }
     var isPrivateStory by remember { mutableStateOf(false) }
 
     val mediaPicker = rememberLauncherForActivityResult(
@@ -91,7 +96,8 @@ fun CreateScreen(
                         isPickedVideo = isPickedVideo,
                         fallbackResUri = selectedPreset,
                         caption = caption,
-                        musicTitle = musicTitle,
+                        musicTitle = selectedMusic?.title ?: musicTitle,
+                        selectedMusic = selectedMusic,
                         hashtags = hashtags,
                         location = location,
                         isPrivateStory = isPrivateStory,
@@ -100,6 +106,7 @@ fun CreateScreen(
                             hashtags = ""
                             location = ""
                             musicTitle = ""
+                            selectedMusic = null
                             pickedUri = null
                             isPickedVideo = false
                             isPrivateStory = false
@@ -249,13 +256,76 @@ fun CreateScreen(
             )
         }
 
-        if (mode == "REEL") {
-            VibeModernTextField(
-                value = musicTitle,
-                onValueChange = { musicTitle = it },
-                placeholder = "Music track title",
-                leadingIcon = Icons.Outlined.MusicNote
-            )
+        if (mode == "REEL" || mode == "STORY") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        width = if (selectedMusic != null) 1.2.dp else 0.6.dp,
+                        color = if (selectedMusic != null) VibeAccentPink else MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .clickable { showMusicPicker = true }
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .testTag("create_music_picker_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val art = selectedMusic?.artworkUrl.orEmpty()
+                    if (art.isNotBlank()) {
+                        VibeMediaView(
+                            mediaUri = art,
+                            contentDescription = "Selected track artwork",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = if (selectedMusic != null) VibeAccentPink else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = selectedMusic?.title ?: "Add music",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = selectedMusic?.let {
+                            if (it.isOriginal) "${it.artist} · Original" else "${it.artist} · 30s preview"
+                        } ?: "Search legal 30s song previews",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                if (selectedMusic != null) {
+                    IconButton(
+                        onClick = { selectedMusic = null; musicTitle = "" },
+                        modifier = Modifier.testTag("create_music_clear_button")
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Remove music", modifier = Modifier.size(18.dp))
+                    }
+                } else {
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
         if (mode == "STORY") {
@@ -278,5 +348,16 @@ fun CreateScreen(
             }
         }
         Spacer(Modifier.height(16.dp))
+    }
+
+    if (showMusicPicker) {
+        MusicPickerSheet(
+            selectedTrack = selectedMusic,
+            onSelect = { track ->
+                selectedMusic = track
+                musicTitle = track?.title.orEmpty()
+            },
+            onDismiss = { showMusicPicker = false }
+        )
     }
 }

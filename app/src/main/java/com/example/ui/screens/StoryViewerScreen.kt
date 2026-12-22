@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.MusicPreviewPlayer
 import com.example.ui.components.*
 import com.example.ui.state.VibeUiState
 import com.example.ui.state.VibeViewModel
@@ -45,8 +47,14 @@ fun StoryViewerScreen(
     var index by remember { mutableIntStateOf(0) }
     var progress by remember { mutableFloatStateOf(0f) }
     var isPaused by remember { mutableStateOf(false) }
+    var isMuted by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
     var showViewers by remember { mutableStateOf(false) }
+    val musicPlayer = remember { MusicPreviewPlayer() }
+
+    DisposableEffect(Unit) {
+        onDispose { musicPlayer.release() }
+    }
 
     if (authorStories.isEmpty() || author == null) {
         LaunchedEffect(Unit) { viewModel.popOverlay() }
@@ -61,6 +69,20 @@ fun StoryViewerScreen(
     LaunchedEffect(activeStory.id) {
         progress = 0f
         viewModel.markStoryViewed(activeStory.id)
+    }
+
+    LaunchedEffect(activeStory.id, activeStory.musicPreviewUrl, isPaused, showViewers, isMuted) {
+        if (activeStory.musicPreviewUrl.isBlank()) {
+            musicPlayer.stop()
+        } else if (isPaused || showViewers) {
+            musicPlayer.pause()
+        } else {
+            musicPlayer.play(
+                url = activeStory.musicPreviewUrl,
+                looping = true,
+                muted = isMuted
+            )
+        }
     }
 
     LaunchedEffect(activeStory.id, isPaused, showViewers) {
@@ -172,8 +194,52 @@ fun StoryViewerScreen(
                         Text("Close friends", color = VibeOnlineGreen, style = MaterialTheme.typography.labelSmall)
                     }
                 }
+                if (activeStory.musicPreviewUrl.isNotBlank()) {
+                    GlassCircleButton(onClick = { isMuted = !isMuted }, size = 38.dp) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute story" else "Mute story",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 GlassCircleButton(onClick = { viewModel.popOverlay() }, size = 38.dp) {
                     Icon(Icons.Outlined.Close, contentDescription = "Close story", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (activeStory.musicTitle.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black.copy(alpha = 0.44f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                        .clickable { if (activeStory.musicPreviewUrl.isNotBlank()) isMuted = !isMuted }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (activeStory.musicArtworkUrl.isNotBlank()) {
+                        VibeMediaView(
+                            mediaUri = activeStory.musicArtworkUrl,
+                            contentDescription = activeStory.musicTitle,
+                            modifier = Modifier.size(18.dp).clip(CircleShape)
+                        )
+                    } else {
+                        Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                    val trackText = if (activeStory.musicArtist.isNotBlank()) {
+                        "${activeStory.musicTitle} · ${activeStory.musicArtist}"
+                    } else activeStory.musicTitle
+                    Text(
+                        text = trackText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

@@ -7,8 +7,10 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -43,6 +45,89 @@ object MediaHelper {
             outFile.toURI().toString()
         }.getOrNull()
     }
+
+    /**
+     * Compresses an image into a compact, properly oriented JPEG data URI safe for Firestore
+     * documents (strictly <= 260,000 chars, well under Firestore's 1 MiB limit and security rules).
+     */
+    suspend fun compressImageToDataUri(context: Context, uri: Uri, maxDim: Int = 640): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+                val orientationDegrees = readExifRotationDegrees(context, uri)
+
+                var sampleSize = 1
+                while (bounds.outWidth / sampleSize > maxDim * 2 || bounds.outHeight / sampleSize > maxDim * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                var baseBitmap = context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, decodeOpts)
+                } ?: return@withContext null
+
+                if (orientationDegrees != 0f) {
+                    val matrix = android.graphics.Matrix().apply { postRotate(orientationDegrees) }
+                    val rotated = Bitmap.createBitmap(
+                        baseBitmap, 0, 0, baseBitmap.width, baseBitmap.height, matrix, true
+                    )
+                    if (rotated !== baseBitmap) baseBitmap.recycle()
+                    baseBitmap = rotated
+                }
+
+                val dimAttempts = listOf(maxDim, 420, 320, 240).filter { it <= maxDim }.distinct()
+                val qualities = listOf(76, 62, 48, 34, 24)
+                var dataUri: String? = null
+
+                for (targetDim in dimAttempts) {
+                    val longest = maxOf(baseBitmap.width, baseBitmap.height)
+                    val candidateBitmap = if (longest > targetDim) {
+                        val scale = targetDim.toFloat() / longest.toFloat()
+                        val scaledW = (baseBitmap.width * scale).toInt().coerceAtLeast(1)
+                        val scaledH = (baseBitmap.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(baseBitmap, scaledW, scaledH, true)
+                    } else {
+                        baseBitmap
+                    }
+
+                    for (q in qualities) {
+                        val baos = ByteArrayOutputStream()
+                        candidateBitmap.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                        val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        val candidate = "data:image/jpeg;base64,$encoded"
+                        if (candidate.length <= 260_000) {
+                            dataUri = candidate
+                            break
+                        }
+                    }
+
+                    if (candidateBitmap !== baseBitmap) candidateBitmap.recycle()
+                    if (dataUri != null) break
+                }
+
+                baseBitmap.recycle()
+                dataUri
+            }.getOrNull()
+        }
+
+    private fun readExifRotationDegrees(context: Context, uri: Uri): Float = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val exif = android.media.ExifInterface(stream)
+            when (exif.getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL
+            )) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+    }.getOrDefault(0f)
 
     suspend fun copyVideoToInternal(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {

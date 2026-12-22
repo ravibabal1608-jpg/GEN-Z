@@ -11,8 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,10 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.UserEntity
-import com.example.ui.components.VerifiedBadge
 import com.example.ui.components.VibeGradientButton
-import com.example.ui.components.VibeMediaView
 import com.example.ui.components.VibeModernTextField
 import com.example.ui.state.VibeUiState
 import com.example.ui.state.VibeViewModel
@@ -64,7 +59,6 @@ fun AuthScreen(
     var username by remember { mutableStateOf("") }
     var emailOrUser by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showGoogleInfoDialog by remember { mutableStateOf(false) }
 
@@ -186,7 +180,7 @@ fun AuthScreen(
                 text = when (mode) {
                     AuthMode.LOGIN -> "Connect. Share. Discover."
                     AuthMode.SIGNUP -> "Create your personal space on VIBE."
-                    AuthMode.FORGOT -> "Update your local account password."
+                    AuthMode.FORGOT -> "We will send a password reset link to your email."
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.4.sp),
                 color = Color.White.copy(alpha = 0.68f),
@@ -223,9 +217,12 @@ fun AuthScreen(
                                 VibeModernTextField(
                                     value = emailOrUser,
                                     onValueChange = { emailOrUser = it; viewModel.clearAuthFeedback() },
-                                    placeholder = "Email or username",
-                                    leadingIcon = Icons.Outlined.AlternateEmail,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    placeholder = "Email address",
+                                    leadingIcon = Icons.Outlined.Email,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Email,
+                                        imeAction = ImeAction.Next
+                                    ),
                                     darkSurface = true,
                                     modifier = Modifier.testTag("auth_identifier_input")
                                 )
@@ -280,6 +277,7 @@ fun AuthScreen(
 
                                 VibeGradientButton(
                                     text = "Sign In",
+                                    isLoading = state.isAuthLoading,
                                     onClick = {
                                         focusManager.clearFocus()
                                         viewModel.login(emailOrUser, password)
@@ -336,6 +334,7 @@ fun AuthScreen(
                                 Spacer(Modifier.height(2.dp))
                                 VibeGradientButton(
                                     text = "Create Account",
+                                    isLoading = state.isAuthLoading,
                                     onClick = {
                                         focusManager.clearFocus()
                                         viewModel.signUp(fullName, username, emailOrUser, password)
@@ -348,27 +347,21 @@ fun AuthScreen(
                                 VibeModernTextField(
                                     value = emailOrUser,
                                     onValueChange = { emailOrUser = it; viewModel.clearAuthFeedback() },
-                                    placeholder = "Registered email",
+                                    placeholder = "Registered email address",
                                     leadingIcon = Icons.Outlined.Email,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                                    darkSurface = true
-                                )
-                                VibeModernTextField(
-                                    value = newPassword,
-                                    onValueChange = { newPassword = it; viewModel.clearAuthFeedback() },
-                                    placeholder = "New password (6+ characters)",
-                                    leadingIcon = Icons.Outlined.LockReset,
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    darkSurface = true
+                                    darkSurface = true,
+                                    modifier = Modifier.testTag("auth_forgot_email_input")
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 VibeGradientButton(
-                                    text = "Update Password",
+                                    text = "Send Reset Link",
+                                    isLoading = state.isAuthLoading,
                                     onClick = {
                                         focusManager.clearFocus()
-                                        viewModel.resetPassword(emailOrUser, newPassword)
+                                        viewModel.resetPassword(emailOrUser)
                                     },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().testTag("auth_forgot_submit_button")
                                 )
                             }
                         }
@@ -490,25 +483,27 @@ fun AuthScreen(
                 }
             }
 
-            if (state.users.isNotEmpty()) {
-                Spacer(Modifier.height(26.dp))
-                Text(
-                    text = "QUICK ACCESS · ON-DEVICE PROFILES",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                    color = Color.White.copy(alpha = 0.45f)
+            Spacer(Modifier.height(26.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(VibeOnlineGreen)
                 )
-                Spacer(Modifier.height(12.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) {
-                    items(state.users, key = { it.id }) { user ->
-                        QuickProfilePill(
-                            user = user,
-                            onClick = { viewModel.quickSwitchLocalUser(user.id) }
-                        )
-                    }
-                }
+                Text(
+                    text = "Synced securely across devices via Firebase",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.62f)
+                )
             }
 
             Spacer(Modifier.height(18.dp))
@@ -521,10 +516,10 @@ fun AuthScreen(
             containerColor = Color(0xFF14141B),
             titleContentColor = Color.White,
             textContentColor = Color.White.copy(alpha = 0.8f),
-            title = { Text("Google Sign-In unavailable") },
+            title = { Text("Google Sign-In setup required") },
             text = {
                 Text(
-                    "VIBE is running in local on-device mode because Firebase cloud setup was declined. Create a local account, sign in with email/username, or tap a local profile below to enter the app."
+                    "Google Sign-In requires adding your app's SHA-1 fingerprint and enabling the Google provider in Firebase Console (project vibe-c7721). You can create an account or sign in right now using Email & Password."
                 )
             },
             confirmButton = {
@@ -532,54 +527,6 @@ fun AuthScreen(
                     Text("Got it", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun QuickProfilePill(user: UserEntity, onClick: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(74.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp)
-            .testTag("quick_account_${user.username}")
-    ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .border(1.5.dp, Brush.linearGradient(VibeStoryGradient), CircleShape)
-                .padding(2.dp)
-        ) {
-            VibeMediaView(
-                mediaUri = user.avatarUri,
-                contentDescription = user.fullName,
-                modifier = Modifier.fillMaxSize().clip(CircleShape)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = user.fullName.substringBefore(" "),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1
-            )
-            if (user.isVerified) VerifiedBadge(size = 10.dp)
-        }
-        Text(
-            text = if (user.isAdmin) "Admin" else "@${user.username.substringBefore(".")}",
-            color = if (user.isAdmin) VibeAccentOrange else Color.White.copy(alpha = 0.48f),
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.5.sp,
-            maxLines = 1
         )
     }
 }

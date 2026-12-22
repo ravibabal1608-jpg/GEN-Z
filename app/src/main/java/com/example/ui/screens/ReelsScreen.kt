@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.MusicPreviewPlayer
 import com.example.data.PostEntity
 import com.example.ui.components.*
 import com.example.ui.state.VibeOverlay
@@ -81,6 +82,10 @@ fun ReelsScreen(
     }
 
     val pagerState = rememberPagerState(pageCount = { reels.size })
+    val musicPlayer = remember { MusicPreviewPlayer() }
+    DisposableEffect(Unit) {
+        onDispose { musicPlayer.release() }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
@@ -100,11 +105,30 @@ fun ReelsScreen(
                 label = "reel_heart"
             )
 
+            LaunchedEffect(isActivePage, isPaused, isMuted, reel.musicPreviewUrl) {
+                if (!isActivePage) return@LaunchedEffect
+                if (reel.musicPreviewUrl.isBlank()) {
+                    musicPlayer.stop()
+                } else if (isPaused) {
+                    musicPlayer.pause()
+                } else {
+                    musicPlayer.play(
+                        url = reel.musicPreviewUrl,
+                        looping = true,
+                        muted = isMuted
+                    )
+                }
+            }
+            LaunchedEffect(isMuted) {
+                musicPlayer.setMuted(isMuted)
+            }
+
             LaunchedEffect(isActivePage, isPaused) {
                 if (!isActivePage || isPaused) return@LaunchedEffect
                 while (true) {
                     delay(80)
-                    progress = (progress + 0.008f).let { if (it > 1f) 0f else it }
+                    val audioProg = if (reel.musicPreviewUrl.isNotBlank()) musicPlayer.progressFraction() else 0f
+                    progress = if (audioProg > 0f) audioProg else (progress + 0.008f).let { if (it > 1f) 0f else it }
                 }
             }
             LaunchedEffect(showHeart) {
@@ -230,7 +254,10 @@ fun ReelsScreen(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    SpinningMusicDisc(avatarUri = author?.avatarUri ?: "res:ic_vibe_icon_fg", spinning = isActivePage && !isPaused)
+                    SpinningMusicDisc(
+                        avatarUri = reel.musicArtworkUrl.ifBlank { author?.avatarUri ?: "res:ic_vibe_icon_fg" },
+                        spinning = isActivePage && !isPaused
+                    )
                 }
 
                 // Bottom-left creator card & music pill
@@ -292,8 +319,14 @@ fun ReelsScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            val audioLabel = when {
+                                reel.musicTitle.isNotBlank() && reel.musicArtist.isNotBlank() ->
+                                    "${reel.musicTitle} · ${reel.musicArtist}"
+                                reel.musicTitle.isNotBlank() -> reel.musicTitle
+                                else -> "Original Audio · ${author.username}"
+                            }
                             Text(
-                                text = reel.musicTitle.ifBlank { "Original Audio · ${author.username}" },
+                                text = audioLabel,
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                 maxLines = 1,

@@ -52,7 +52,36 @@ fun ProfileScreen(
 ) {
     if (isOverlay) BackHandler { viewModel.popOverlay() }
     val currentUser = state.currentUser ?: return
-    val user = state.usersById[userId] ?: return
+    val user = state.usersById[userId]
+    if (user == null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            if (isOverlay) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { viewModel.popOverlay() }) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    }
+                    Text("Profile", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!state.cloudConnected) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Profile unavailable.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        return
+    }
     val isSelf = user.id == currentUser.id
     val isFollowing = state.isFollowing(user.id)
 
@@ -505,6 +534,7 @@ private fun EditProfileSheet(
     var bio by remember { mutableStateOf(user.bio) }
     var isPrivate by remember { mutableStateOf(user.isPrivate) }
     var pickedAvatar by remember { mutableStateOf<Uri?>(null) }
+    var formError by remember { mutableStateOf<String?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         if (it != null) pickedAvatar = it
@@ -528,9 +558,32 @@ private fun EditProfileSheet(
                     Text("Change photo")
                 }
             }
-            VibeModernTextField(value = fullName, onValueChange = { fullName = it }, placeholder = "Full name", leadingIcon = Icons.Outlined.PersonOutline)
-            VibeModernTextField(value = username, onValueChange = { username = it }, placeholder = "Username", leadingIcon = Icons.Outlined.AlternateEmail)
-            VibeModernTextField(value = bio, onValueChange = { bio = it }, placeholder = "Bio", singleLine = false, leadingIcon = Icons.Outlined.Edit)
+            VibeModernTextField(
+                value = fullName,
+                onValueChange = { fullName = it; formError = null },
+                placeholder = "Full name",
+                leadingIcon = Icons.Outlined.PersonOutline
+            )
+            VibeModernTextField(
+                value = username,
+                onValueChange = { username = it; formError = null },
+                placeholder = "Username",
+                leadingIcon = Icons.Outlined.AlternateEmail
+            )
+            VibeModernTextField(
+                value = bio,
+                onValueChange = { bio = it },
+                placeholder = "Bio",
+                singleLine = false,
+                leadingIcon = Icons.Outlined.Edit
+            )
+            if (formError != null) {
+                Text(
+                    text = formError!!,
+                    color = VibeDangerRed,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -547,7 +600,14 @@ private fun EditProfileSheet(
             }
             VibeGradientButton(
                 text = "Save Changes",
-                onClick = { onSave(fullName, username, bio, pickedAvatar, isPrivate) },
+                onClick = {
+                    val sanitized = username.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9._]"), "")
+                    when {
+                        fullName.trim().isBlank() -> formError = "Please enter your name."
+                        sanitized.length < 3 -> formError = "Username must be at least 3 characters (a-z, 0-9, ., _)."
+                        else -> onSave(fullName, sanitized, bio, pickedAvatar, isPrivate)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(10.dp))
